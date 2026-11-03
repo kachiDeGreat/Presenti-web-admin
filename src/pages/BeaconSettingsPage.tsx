@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import {
-  Wifi,
   MapPin,
   RefreshCw,
   ShieldCheck,
@@ -8,7 +7,6 @@ import {
   Copy,
   Check,
   Compass,
-  Layers,
   Zap,
 } from "lucide-react";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -47,7 +45,6 @@ export const BeaconSettingsPage: React.FC = () => {
   const [isDataMounted, setIsDataMounted] = useState<boolean>(false);
 
   // Copy helpers
-  const [copiedMac, setCopiedMac] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedCoords, setCopiedCoords] = useState(false);
@@ -74,14 +71,6 @@ export const BeaconSettingsPage: React.FC = () => {
     setCopiedCoords(true);
     toast.success("Coordinates copied to clipboard!");
     setTimeout(() => setCopiedCoords(false), 2000);
-  };
-
-  const handleCopyMac = () => {
-    if (!targetBssid) return;
-    navigator.clipboard.writeText(targetBssid);
-    setCopiedMac(true);
-    toast.success("Router BSSID copied to clipboard!");
-    setTimeout(() => setCopiedMac(false), 2000);
   };
 
   // Synchronous mount
@@ -159,7 +148,6 @@ export const BeaconSettingsPage: React.FC = () => {
   }, [church?.id]);
 
   const isGeofenceOnly = verificationMode === "GEOFENCE_ONLY" || (!targetBssid && isCalibratedLive);
-  const approxAreaSqm = Math.round(Math.PI * radiusMeters * radiusMeters);
 
   if (!isDataMounted) {
     return (
@@ -185,7 +173,7 @@ export const BeaconSettingsPage: React.FC = () => {
       <div className={styles.heroCommandBar}>
         <div className={styles.heroCommandLeft}>
           <div className={styles.heroTagRow}>
-            <span className={styles.heroMicroTag}>HARDWARE PRESENCE &amp; TELEMETRY</span>
+            <span className={styles.heroMicroTag}>WORKFORCE PRESENCE</span>
             <div
               className={styles.statusPillBadge}
               style={{
@@ -205,7 +193,7 @@ export const BeaconSettingsPage: React.FC = () => {
                   letterSpacing: "0.04em",
                 }}
               >
-                {isCalibratedLive ? "LIVE CLOUD SYNCHRONIZED" : "PENDING MOBILE CALIBRATION"}
+                {isCalibratedLive ? "LIVE SYNCHRONIZED" : "PENDING MOBILE CALIBRATION"}
               </span>
             </div>
           </div>
@@ -217,103 +205,13 @@ export const BeaconSettingsPage: React.FC = () => {
         </div>
 
         <div className={styles.heroCommandRight}>
-          <div className={styles.quickModeCard}>
-            <div className={styles.quickModeIconBox}>
-              {isGeofenceOnly ? <Compass size={18} color="#2563EB" /> : <Wifi size={18} color="#2563EB" />}
-            </div>
-            <div>
-              <div className={styles.quickModeLabel}>ACTIVE ARCHITECTURE</div>
-              <div className={styles.quickModeVal}>
-                {isGeofenceOnly ? "Satellite GPS Geofence" : "Hybrid Router + GPS"}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Telemetry metric cards */}
-      <div className={styles.metricsGrid}>
-        {/* Card 1: Architecture Mode */}
-        <div className={styles.metricCard}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>VERIFICATION MODE</span>
-            <div className={styles.metricIconWrap}>
-              {isGeofenceOnly ? <Compass size={16} color="#2563EB" /> : <Wifi size={16} color="#2563EB" />}
-            </div>
-          </div>
-          <div className={styles.metricMainVal}>
-            {isGeofenceOnly ? "Router-Free" : "Hybrid Dual-Tier"}
-          </div>
-          <div className={styles.metricSubText}>
-            {isGeofenceOnly
-              ? "High-precision GPS satellite boundary"
-              : "Router MAC + GPS perimeter fallback"}
-          </div>
-        </div>
-
-        {/* Card 2: GPS Coordinates */}
-        <div className={styles.metricCard}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>CENTERPOINT COORDINATES</span>
-            <button
-              type="button"
-              className={styles.metricCopyBtn}
-              onClick={handleCopyCoords}
-              title="Copy Coordinates"
-            >
-              {copiedCoords ? <Check size={12} color="#10B981" /> : <Copy size={12} />}
-            </button>
-          </div>
-          <div className={styles.metricMainValMono}>
-            {latitude && longitude
-              ? `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`
-              : "0.000000, 0.000000"}
-          </div>
-          <div className={styles.metricSubText} title={pinnedLocationName}>
-            {pinnedLocationName || "Calabar, Cross River, Nigeria"}
-          </div>
-        </div>
-
-        {/* Card 3: Perimeter Radius */}
-        <div className={styles.metricCard}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>GEOFENCE RADIUS</span>
-            <div className={styles.metricIconWrap}>
-              <Layers size={16} color="#059669" />
-            </div>
-          </div>
-          <div className={styles.metricMainVal}>
-            {radiusMeters}m <span className={styles.metricUnit}>radius</span>
-          </div>
-          <div className={styles.metricSubText}>
-            {radiusMeters * 2}m diameter • ~{approxAreaSqm.toLocaleString()} m² coverage
-          </div>
-        </div>
-
-        {/* Card 4: Hardware Router MAC or Device Lock */}
-        <div className={styles.metricCard}>
-          <div className={styles.metricHeader}>
-            <span className={styles.metricLabel}>
-              {isGeofenceOnly ? "SECURITY ENFORCEMENT" : "ROUTER BSSID (MAC)"}
+          <div className={styles.activeModePill}>
+            <Compass size={15} className={styles.activeModeIcon} />
+            <span className={styles.activeModeText}>
+              {isGeofenceOnly
+                ? `Satellite GPS Geofence (${radiusMeters}m)`
+                : `Hybrid (${ssidHint || "Router"} + GPS)`}
             </span>
-            {!isGeofenceOnly && targetBssid && (
-              <button
-                type="button"
-                className={styles.metricCopyBtn}
-                onClick={handleCopyMac}
-                title="Copy MAC"
-              >
-                {copiedMac ? <Check size={12} color="#10B981" /> : <Copy size={12} />}
-              </button>
-            )}
-          </div>
-          <div className={isGeofenceOnly ? styles.metricMainVal : styles.metricMainValMono}>
-            {isGeofenceOnly ? "Hardware-Isolated" : targetBssid || "Configured on Mobile"}
-          </div>
-          <div className={styles.metricSubText}>
-            {isGeofenceOnly
-              ? "Zero proxy • Bound to worker phone hardware"
-              : ssidHint ? `Network: ${ssidHint}` : "Office Router Anchor"}
           </div>
         </div>
       </div>
@@ -331,10 +229,16 @@ export const BeaconSettingsPage: React.FC = () => {
               <h3 className={styles.radarConsoleTitle}>Live Calibrated Premises Map</h3>
             </div>
             <div className={styles.radarMetaPills}>
-              <span className={styles.radarCoordChip}>
+              <button
+                type="button"
+                className={styles.radarCoordChip}
+                onClick={handleCopyCoords}
+                title="Click to copy coordinates"
+              >
                 <MapPin size={12} color="#2563EB" />
-                {latitude.toFixed(4)}, {longitude.toFixed(4)}
-              </span>
+                <span>{latitude.toFixed(6)}, {longitude.toFixed(6)}</span>
+                {copiedCoords ? <Check size={11} color="#10B981" /> : <Copy size={11} />}
+              </button>
               <span className={styles.radarRadiusChip}>
                 Ø {radiusMeters * 2}m Perimeter
               </span>
@@ -347,7 +251,7 @@ export const BeaconSettingsPage: React.FC = () => {
               longitude={longitude}
               radiusMeters={radiusMeters}
               locationLabel={pinnedLocationName || church?.branchName || church?.churchName || "Premises Centerpoint"}
-              height={380}
+              height={430}
             />
           </div>
 
@@ -357,7 +261,7 @@ export const BeaconSettingsPage: React.FC = () => {
               <span>Workers must be physically within the highlighted circle to log attendance.</span>
             </div>
             <div className={styles.radarCoverageBadge}>
-              Active Geofence: {radiusMeters}m
+              {pinnedLocationName || `Active Geofence: ${radiusMeters}m`}
             </div>
           </div>
         </div>

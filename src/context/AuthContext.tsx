@@ -20,6 +20,7 @@ import {
   deleteChurchWorkspaceDoc,
   purgeLocalWorkspaceData,
 } from '../services/dataService';
+import { sendWelcomeEmail } from '../services/emailOtpService';
 
 export interface RegisterPayload {
   email: string;
@@ -36,7 +37,8 @@ interface AuthContextType {
   loading: boolean;
   signInWithGoogle: () => Promise<{ isNewUser: boolean; churchExists: boolean }>;
   signInWithGoogleRedirect: () => Promise<void>;
-  login: (email: string, pass: string) => Promise<void>;
+  login: (email: string, pass: string) => Promise<{ churchExists: boolean }>;
+  registerAdmin: (email: string, pass: string, displayName: string) => Promise<{ churchExists: boolean }>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
   updateChurch: (updated: Partial<Church>) => Promise<void>;
@@ -188,6 +190,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (existingChurch) {
         return { isNewUser: false, churchExists: true };
       } else {
+        // New workspace administrator registered via Google OAuth
+        if (profile.email) {
+          sendWelcomeEmail(profile.email, profile.displayName || 'Administrator', 'ADMIN').catch((e) =>
+            console.warn('[Welcome Email] Dispatch notice:', e)
+          );
+        }
         return { isNewUser: true, churchExists: false };
       }
     } else {
@@ -216,7 +224,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const login = async (email: string, pass: string): Promise<void> => {
+  const login = async (email: string, pass: string): Promise<{ churchExists: boolean }> => {
     const cleanEmail = email.trim().toLowerCase();
 
     if (isFirebaseConfigured && auth) {
@@ -240,6 +248,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setUser(profile);
       setChurch(churchData);
+      return { churchExists: Boolean(churchData) };
     } else {
       const accountsRaw = localStorage.getItem(ACCOUNTS_KEY);
       const accounts: Array<{
@@ -264,6 +273,66 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(profile);
       setChurch(c);
       localStorage.setItem(SESSION_KEY, JSON.stringify(profile));
+      return { churchExists: Boolean(c) };
+    }
+  };
+
+  const registerAdmin = async (
+    email: string,
+    pass: string,
+    displayName: string
+  ): Promise<{ churchExists: boolean }> => {
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Verify this email is not a mobile workforce member
+    const isWorker = await checkIfUserIsWorker(cleanEmail);
+    if (isWorker) {
+      throw new Error(
+        `This email address (${cleanEmail}) is registered as a workforce member on the mobile app. Workforce accounts cannot create administrator workspaces. Please use a separate administrator email address.`
+      );
+    }
+
+    if (isFirebaseConfigured && auth) {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
+      if (cred.user && displayName) {
+        await updateProfile(cred.user, { displayName });
+      }
+
+      const profile: UserProfile = {
+        uid: cred.user.uid,
+        email: cred.user.email,
+        displayName: displayName || cleanEmail.split('@')[0],
+        photoURL: null,
+        emailVerified: true,
+      };
+
+      setUser(profile);
+      setChurch(null);
+      return { churchExists: false };
+    } else {
+      // Local offline demo mode
+      const uid = 'admin-usr-' + Date.now();
+      const profile: UserProfile = {
+        uid,
+        email: cleanEmail,
+        displayName: displayName || cleanEmail.split('@')[0],
+        photoURL: null,
+        emailVerified: true,
+      };
+
+      const accountsRaw = localStorage.getItem(ACCOUNTS_KEY);
+      const accounts = accountsRaw ? JSON.parse(accountsRaw) : [];
+      accounts.push({
+        email: cleanEmail,
+        passwordHash: pass,
+        displayName: displayName || cleanEmail.split('@')[0],
+        uid,
+      });
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+      setUser(profile);
+      setChurch(null);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(profile));
+      return { churchExists: false };
     }
   };
 
@@ -459,6 +528,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithGoogle,
         signInWithGoogleRedirect,
         login,
+        registerAdmin,
         register,
         logout,
         updateChurch,

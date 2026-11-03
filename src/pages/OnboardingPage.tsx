@@ -907,9 +907,9 @@ export const OnboardingPage: React.FC = () => {
                     }}
                   >
                     <label htmlFor="adminEmail">Administrator Email</label>
-                    <span className={styles.verifiedPill}>
+                    {/* <span className={styles.verifiedPill}>
                       <CheckCircle2 size={11} /> Google Verified
-                    </span>
+                    </span> */}
                   </div>
                   <div className={styles.inputIconWrapper}>
                     <Mail size={16} />
