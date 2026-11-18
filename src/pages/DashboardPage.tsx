@@ -8,6 +8,7 @@ import {
   Radio,
   Trash2,
   Loader2,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { useAuth } from "../context/AuthContext";
@@ -16,10 +17,11 @@ import {
   clearAllAttendanceInFirestore,
 } from "../services/dataService";
 import type { AttendanceRecord } from "../types";
+import { AskPresentiWidget } from "../components/AskPresentiWidget";
 import styles from "./DashboardPage.module.css";
 
 export const DashboardPage: React.FC = () => {
-  const { church } = useAuth();
+  const { user, church } = useAuth();
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [selectedDept, setSelectedDept] = useState<string>("ALL");
   const [verificationFilter, setVerificationFilter] = useState<
@@ -27,6 +29,7 @@ export const DashboardPage: React.FC = () => {
   >("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isClearing, setIsClearing] = useState<boolean>(false);
+  const [briefingSignal, setBriefingSignal] = useState<number>(0);
 
   useEffect(() => {
     if (!church?.id) return;
@@ -130,6 +133,38 @@ export const DashboardPage: React.FC = () => {
     year: "numeric",
   });
 
+  const aiContext = useMemo(
+    () => ({
+      organizationName: church?.churchName || "Organization",
+      branchName: church?.branchName || "Main Campus",
+      dateLabel: todayFormatted,
+      totalCheckedIn,
+      onTimeCount,
+      lateCount,
+      signedOutCount,
+      departments: allDepartments,
+      records: attendance.map((a) => ({
+        memberName: a.memberName || "Unknown",
+        department: a.department || "General",
+        status: a.status || "ON_TIME",
+        punchedAt: a.punchedAt || "",
+        verificationMethod: a.verificationMethod || "WIFI_BSSID",
+        signedOutAt: a.signedOutAt,
+      })),
+    }),
+    [
+      church?.churchName,
+      church?.branchName,
+      todayFormatted,
+      totalCheckedIn,
+      onTimeCount,
+      lateCount,
+      signedOutCount,
+      allDepartments,
+      attendance,
+    ]
+  );
+
   const isGeofenceOnly = church?.beaconConfig?.verificationMode === "GEOFENCE_ONLY";
 
   const isWifiConfigured = Boolean(
@@ -171,6 +206,27 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className={styles.headerActions}>
+          <button
+            type="button"
+            onClick={() => setBriefingSignal((s) => s + 1)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              backgroundColor: "#142748",
+              color: "#f2f1ee",
+              border: "1px solid #2d81ff",
+              padding: "8px 14px",
+              fontSize: "12px",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+            title="Generate AI Executive Attendance Briefing"
+          >
+            <Sparkles size={14} color="#2d81ff" />
+            <span>AI Briefing</span>
+          </button>
+
           {attendance.length > 0 && (
             <button
               type="button"
@@ -525,6 +581,13 @@ export const DashboardPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      <AskPresentiWidget
+        context={aiContext}
+        organizationId={church?.id}
+        userId={(user?.email || user?.uid || "default").trim().toLowerCase()}
+        autoBriefingSignal={briefingSignal}
+      />
     </div>
   );
 };
