@@ -148,7 +148,21 @@ export const deleteMemberFromFirestore = async (
   if (isFirebaseConfigured && db) {
     try {
       const memberDocRef = doc(db, 'churches', churchId, 'members', memberId);
+      const snap = await getDoc(memberDocRef).catch(() => null);
+      const memberData = snap?.exists() ? snap.data() : null;
+
       await deleteDoc(memberDocRef);
+
+      // Release global device_bindings and account_roles so the phone and email are freed
+      if (memberData?.boundDeviceId && memberData.boundDeviceId !== 'UNBOUND') {
+        await deleteDoc(doc(db, 'device_bindings', memberData.boundDeviceId)).catch(() => {});
+      }
+      if (memberData?.email) {
+        const cleanEmail = String(memberData.email).trim().toLowerCase();
+        if (cleanEmail) {
+          await deleteDoc(doc(db, 'account_roles', cleanEmail)).catch(() => {});
+        }
+      }
     } catch (err) {
       console.error('Error deleting member from Firestore:', err);
       throw err;
@@ -160,7 +174,7 @@ export const deleteMemberFromFirestore = async (
 export const unbindMemberDevice = (memberId: string): void => {
   const current = getStoredMembers();
   const next = current.map((m) =>
-    m.id === memberId ? { ...m, boundDeviceId: 'UNBOUND' } : m
+    m.id === memberId ? { ...m, boundDeviceId: '' } : m
   );
   saveStoredMembers(next);
 };
@@ -172,7 +186,14 @@ export const unbindMemberDeviceInFirestore = async (
   if (isFirebaseConfigured && db) {
     try {
       const memberDocRef = doc(db, 'churches', churchId, 'members', memberId);
-      await updateDoc(memberDocRef, { boundDeviceId: 'UNBOUND' });
+      const snap = await getDoc(memberDocRef).catch(() => null);
+      const oldDeviceId = snap?.exists() ? snap.data()?.boundDeviceId : null;
+
+      await updateDoc(memberDocRef, { boundDeviceId: '' });
+
+      if (oldDeviceId && oldDeviceId !== 'UNBOUND') {
+        await deleteDoc(doc(db, 'device_bindings', oldDeviceId)).catch(() => {});
+      }
     } catch (err) {
       console.warn('Error resetting device in Firestore:', err);
       throw err;
@@ -192,6 +213,8 @@ export const resetMemberFaceIdInFirestore = async (
         faceEmbedding: [],
         isFaceEnrolled: false,
         faceEnrolledAt: '',
+        facePhotoURL: '',
+        faceResetByAdminAt: new Date().toISOString(),
       });
     } catch (err) {
       console.warn('Error resetting face ID in Firestore:', err);
