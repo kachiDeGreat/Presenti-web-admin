@@ -126,6 +126,23 @@ function buildLocalWebFallback(question: string, ctx: PresentiAIContext): string
       Object.entries(counts).map(([d, c]) => `• ${d}: ${c} checked in`).join("\n");
   }
 
+  if (/\b(registered|worker|workers|staff|member|members|employee|employees|person|persons|people|workforce|headcount|enrolled)\b/i.test(q)) {
+    const count = ctx.totalWorkforceCount ?? 0;
+    if (count === 0) {
+      return `**${org}** currently has **0 registered workers**. Workers can join using your organization code.`;
+    }
+    return `**${org}** has **${count} registered worker${count === 1 ? "" : "s"}** (${ctx.totalCheckedIn} checked in today).`;
+  }
+
+  if (/\b(how many|checked in|check-in|present|on time|punctual|today|attendance|status|stats)\b/i.test(q)) {
+    const count = ctx.totalWorkforceCount ?? 0;
+    if (ctx.totalCheckedIn === 0) {
+      return `**0 check-ins** recorded today for **${org}** out of **${count} registered staff**.`;
+    }
+    const rate = Math.round((ctx.onTimeCount / ctx.totalCheckedIn) * 100);
+    return `**${org}** today:\n• Checked In: **${ctx.totalCheckedIn}** of **${count}** (${rate}% on time)\n• On Time: **${ctx.onTimeCount}** | Late: **${ctx.lateCount}**`;
+  }
+
   return `I can help with ${org}'s attendance, punctuality, department turnout, or general leadership questions. Could you rephrase that or tap one of the quick chips above?`;
 }
 
