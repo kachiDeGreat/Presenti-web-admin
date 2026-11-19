@@ -508,7 +508,7 @@ export const deleteChurchWorkspaceDoc = async (
   purgeLocalWorkspaceData(churchId);
 };
 
-// Check if an email or UID is registered as a workforce member / employee on the mobile app
+// Check if an email or UID is registered as an ACTIVE workforce member in an existing Firestore organization
 export const checkIfUserIsWorker = async (
   email?: string | null,
   uid?: string | null
@@ -516,62 +516,85 @@ export const checkIfUserIsWorker = async (
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!cleanEmail && !uid) return false;
 
-  // 1. Local storage check for local/offline testing
-  const localMembersRaw = localStorage.getItem('sanctuary_members_data');
-  if (localMembersRaw) {
-    try {
-      const localMembers = JSON.parse(localMembersRaw);
-      if (
-        Array.isArray(localMembers) &&
-        localMembers.some(
-          (m: any) =>
-            (cleanEmail && m.email?.toLowerCase() === cleanEmail) ||
-            (uid && m.id === uid)
-        )
-      ) {
-        return true;
-      }
-    } catch {
-      // fallback
-    }
-  }
-
   if (isFirebaseConfigured && db) {
     try {
-      // 2. Direct O(1) read from central account_roles registry
+      // 1. Check account_roles registry AND verify the organization & member still exist in Firestore
       if (cleanEmail) {
         const roleRef = doc(db, 'account_roles', cleanEmail);
         const roleSnap = await getDoc(roleRef);
         if (roleSnap.exists()) {
           const roleData = roleSnap.data();
-          if (roleData.role === 'WORKER') return true;
           if (roleData.role === 'ADMIN') return false;
+          if (roleData.role === 'WORKER') {
+            if (roleData.churchId && roleData.memberId) {
+              const [orgSnap, memSnap] = await Promise.all([
+                getDoc(doc(db, 'churches', roleData.churchId)),
+                getDoc(doc(db, 'churches', roleData.churchId, 'members', roleData.memberId)),
+              ]);
+              if (orgSnap.exists() && memSnap.exists()) {
+                return true;
+              }
+            }
+            // Stale account_roles entry (database or member was deleted) -> delete it immediately!
+            await deleteDoc(roleRef).catch(() => {});
+          }
         }
       }
 
-      // 3. Query collectionGroup('members') across all organizations
+      // 2. Query collectionGroup('members') across all organizations and verify parent church exists
       if (cleanEmail) {
         const membersGroup = collectionGroup(db, 'members');
-        const qEmail = query(membersGroup, where('email', '==', cleanEmail), limit(1));
+        const qEmail = query(membersGroup, where('email', '==', cleanEmail), limit(3));
         const snapEmail = await getDocs(qEmail);
         if (!snapEmail.empty) {
-          // Cache in account_roles for instant subsequent checks
-          try {
-            await setDoc(
-              doc(db, 'account_roles', cleanEmail),
-              {
-                email: cleanEmail,
-                role: 'WORKER',
-                updatedAt: new Date().toISOString(),
-              },
-              { merge: true }
-            );
-          } catch {
-            // non-fatal
+          for (const memberDoc of snapEmail.docs) {
+            const parentChurchRef = memberDoc.ref.parent.parent;
+            if (parentChurchRef) {
+              const parentSnap = await getDoc(parentChurchRef);
+              if (parentSnap.exists()) {
+                try {
+                  await setDoc(
+                    doc(db, 'account_roles', cleanEmail),
+                    {
+                      email: cleanEmail,
+                      role: 'WORKER',
+                      churchId: parentChurchRef.id,
+                      memberId: memberDoc.id,
+                      updatedAt: new Date().toISOString(),
+                    },
+                    { merge: true }
+                  );
+                } catch {
+                  // non-fatal
+                }
+                return true;
+              } else {
+                // Orphaned subcollection doc under a deleted church -> delete it!
+                await deleteDoc(memberDoc.ref).catch(() => {});
+              }
+            }
           }
-          return true;
         }
       }
+
+      // Firestore confirmed this email is NOT an active worker -> purge stale local members cache
+      try {
+        const localMembersRaw = localStorage.getItem('sanctuary_members_data');
+        if (localMembersRaw) {
+          const parsed = JSON.parse(localMembersRaw);
+          if (Array.isArray(parsed)) {
+            const filtered = parsed.filter(
+              (m: any) =>
+                (!cleanEmail || m.email?.toLowerCase() !== cleanEmail) &&
+                (!uid || m.id !== uid)
+            );
+            localStorage.setItem('sanctuary_members_data', JSON.stringify(filtered));
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return false;
     } catch (err) {
       console.warn('Error checking if user is a worker:', err);
     }
