@@ -434,17 +434,12 @@ export const fetchChurchDoc = async (
         }
       }
 
-      // 4. If Firestore returned empty, but we have a valid cached workspace in localStorage:
-      // DO NOT PURGE IT! Restore it and seamlessly sync to Firestore in the background:
+      // 4. Firestore responded cleanly and confirmed this workspace no longer exists.
+      // Purge any stale localStorage copy so deleted Firestore data never resurrects.
       if (cachedChurch) {
-        console.info('Restoring workspace from local cache and syncing to Firestore...');
-        try {
-          const cleanData = cleanFirestoreData(cachedChurch);
-          await setDoc(doc(db, 'churches', cachedChurch.id), cleanData, { merge: true });
-        } catch (syncErr) {
-          console.warn('Could not re-sync cached workspace to Firestore:', syncErr);
-        }
-        return cachedChurch;
+        purgeLocalWorkspaceData(cachedChurch.id);
+      } else {
+        purgeLocalWorkspaceData(churchId);
       }
 
       return null;
