@@ -96,7 +96,7 @@ export const DeleteMemberModal: React.FC<DeleteMemberModalProps> = ({
             <div className={styles.warningContent}>
               <strong>This action is irreversible and permanent.</strong>
               <p>
-                This will delete <strong>{member.fullName}</strong> from {churchName} and permanently erase their profile and credentials from the Firestore database.
+                This will delete <strong>{member.fullName}</strong> from {churchName} and permanently erase their profile and credentials from the database.
               </p>
             </div>
           </div>

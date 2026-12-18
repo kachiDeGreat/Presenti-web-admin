@@ -649,15 +649,30 @@ export const updateBeaconAndGeo = async (
     ...current,
     beaconConfig,
     geoFallback,
+    isCalibrated: true,
   };
   saveStoredChurch(updated);
 
   if (isFirebaseConfigured && db) {
     try {
       const ref = doc(db, 'churches', churchId);
-      await updateDoc(ref, { beaconConfig, geoFallback });
+      await setDoc(
+        ref,
+        {
+          beaconConfig,
+          geoFallback,
+          isCalibrated: true,
+          calibrationSession: {
+            status: 'COMPLETED',
+            completedAt: new Date().toISOString(),
+          },
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
     } catch (err) {
       console.error('Firestore updateBeaconAndGeo error:', err);
+      throw err;
     }
   }
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   MapPin,
   RefreshCw,
@@ -8,17 +8,20 @@ import {
   Check,
   Compass,
   Zap,
+  Save,
 } from "lucide-react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { toast } from "react-toastify";
 import { useAuth } from "../context/AuthContext";
 import { db } from "../config/firebase";
 import { GooglePresenceMap } from "../components/common/GooglePresenceMap";
+import { LocationSearchPinpoint } from "../components/common/LocationSearchPinpoint";
+import { updateBeaconAndGeo } from "../services/dataService";
 import { reverseGeocode } from "../services/geocodingService";
 import styles from "./BeaconSettingsPage.module.css";
 
 export const BeaconSettingsPage: React.FC = () => {
-  const { user, church } = useAuth();
+  const { user, church, updateChurch } = useAuth();
 
   // Synchronous initial state from church context
   const isInitiallyCalibrated = Boolean(
@@ -43,6 +46,9 @@ export const BeaconSettingsPage: React.FC = () => {
   const [pinnedLocationName, setPinnedLocationName] = useState<string>(() => (isInitiallyCalibrated ? church?.branchName || church?.churchName || "" : ""));
   const [isCalibratedLive, setIsCalibratedLive] = useState<boolean>(() => isInitiallyCalibrated);
   const [isDataMounted, setIsDataMounted] = useState<boolean>(false);
+  const [isSavingGeo, setIsSavingGeo] = useState<boolean>(false);
+  const [isLocatingGeo, setIsLocatingGeo] = useState<boolean>(false);
+  const hasPendingEditRef = useRef<boolean>(false);
 
   // Copy helpers
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -122,7 +128,7 @@ export const BeaconSettingsPage: React.FC = () => {
           (freshLat !== 0 && freshLng !== 0)
         );
 
-        if (isExplicit) {
+        if (isExplicit && !hasPendingEditRef.current) {
           setIsCalibratedLive(true);
           setVerificationMode(freshMode);
           if (freshBssid) setTargetBssid(freshBssid);
@@ -148,6 +154,71 @@ export const BeaconSettingsPage: React.FC = () => {
   }, [church?.id]);
 
   const isGeofenceOnly = verificationMode === "GEOFENCE_ONLY" || (!targetBssid && isCalibratedLive);
+
+  const handleUseBrowserLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error("Geolocation is not supported in this browser.");
+      return;
+    }
+    setIsLocatingGeo(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        hasPendingEditRef.current = true;
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setLatitude(lat);
+        setLongitude(lng);
+        setPinnedLocationName("Current Browser GPS");
+        setIsLocatingGeo(false);
+        toast.info("Pinned your current GPS coordinates. Click Save Geofence Anchor to apply.");
+      },
+      (err) => {
+        setIsLocatingGeo(false);
+        toast.error(err.message || "Unable to fetch browser location.");
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleSaveGeofenceOnly = async () => {
+    if (!church?.id) return;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || (latitude === 0 && longitude === 0)) {
+      toast.error("Please select a valid location or coordinates first.");
+      return;
+    }
+    setIsSavingGeo(true);
+    try {
+      const safeRadius = Math.max(10, Math.min(1000, Number(radiusMeters) || 20));
+      const nextBeacon = {
+        ssidHint: "",
+        targetBssid: "",
+        verificationMode: "GEOFENCE_ONLY" as const,
+      };
+      const nextGeo = {
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        radiusMeters: safeRadius,
+        isCalibrated: true,
+        isConfigured: true,
+      };
+      await updateBeaconAndGeo(church.id, nextBeacon, nextGeo);
+      await updateChurch({
+        beaconConfig: nextBeacon,
+        geoFallback: nextGeo,
+        isCalibrated: true,
+      });
+      hasPendingEditRef.current = false;
+      setVerificationMode("GEOFENCE_ONLY");
+      setTargetBssid("");
+      setSsidHint("");
+      setIsCalibratedLive(true);
+      toast.success("Satellite Geofence saved! Synced to Admin & Mobile.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save geofence anchor.");
+    } finally {
+      setIsSavingGeo(false);
+    }
+  };
 
   if (!isDataMounted) {
     return (
@@ -266,8 +337,198 @@ export const BeaconSettingsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: MOBILE CALIBRATION GUIDE */}
-        <div className={styles.mobileCalibrationCard}>
+        {/* RIGHT COLUMN: WEB GEOFENCE EDITOR + MOBILE CALIBRATION GUIDE */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className={styles.mobileCalibrationCard}>
+            <div className={styles.calibCardHeader}>
+              <div className={styles.calibIconCircle}>
+                <Compass size={22} color="#2563EB" />
+              </div>
+              <div>
+                <h3 className={styles.calibCardTitle}>Edit Satellite Geofence (Web)</h3>
+                <p className={styles.calibCardSub}>
+                  Set or move your geofence-only boundary right from the web—syncs to mobile in real time.
+                </p>
+              </div>
+            </div>
+
+            <LocationSearchPinpoint
+              currentLat={latitude}
+              currentLng={longitude}
+              locationLabel={pinnedLocationName}
+              isLocating={isLocatingGeo}
+              onUseCurrentLocation={handleUseBrowserLocation}
+              onCoordinatesChange={(lat, lng, label) => {
+                hasPendingEditRef.current = true;
+                setLatitude(lat);
+                setLongitude(lng);
+                if (label) setPinnedLocationName(label);
+              }}
+            />
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
+              <div>
+                <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 4 }}>
+                  LATITUDE
+                </span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={latitude}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (!Number.isNaN(val)) {
+                      hasPendingEditRef.current = true;
+                      setLatitude(val);
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "7px 10px",
+                    borderRadius: 8,
+                    border: "1px solid #CBD5E1",
+                    fontSize: "0.82rem",
+                    fontWeight: 600,
+                    color: "#0F172A",
+                  }}
+                />
+              </div>
+              <div>
+                <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 4 }}>
+                  LONGITUDE
+                </span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={longitude}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (!Number.isNaN(val)) {
+                      hasPendingEditRef.current = true;
+                      setLongitude(val);
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "7px 10px",
+                    borderRadius: 8,
+                    border: "1px solid #CBD5E1",
+                    fontSize: "0.82rem",
+                    fontWeight: 600,
+                    color: "#0F172A",
+                  }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  hasPendingEditRef.current = true;
+                  setLatitude(Number((latitude + 0.002).toFixed(6)));
+                  setPinnedLocationName("Shifted +200m (Outside Zone)");
+                  toast.info("Shifted location +200m. Click Save Geofence Anchor to apply.");
+                }}
+                style={{
+                  flex: 1,
+                  padding: "7px 10px",
+                  borderRadius: 8,
+                  border: "1px solid #F59E0B",
+                  background: "#FFFBEB",
+                  color: "#B45309",
+                  fontSize: "0.76rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Shift +200m (Test Outside)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  hasPendingEditRef.current = true;
+                  setLatitude(4.975);
+                  setLongitude(8.3417);
+                  setPinnedLocationName("Calabar Default");
+                }}
+                style={{
+                  padding: "7px 10px",
+                  borderRadius: 8,
+                  border: "1px solid #CBD5E1",
+                  background: "#F8FAFC",
+                  color: "#334155",
+                  fontSize: "0.76rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Default (Calabar)
+              </button>
+            </div>
+
+            <div style={{ marginTop: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#475569", letterSpacing: "0.04em" }}>
+                  PERIMETER RADIUS
+                </span>
+                <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#2563EB" }}>
+                  {radiusMeters}m
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {[10, 20, 50, 100, 200].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => {
+                      hasPendingEditRef.current = true;
+                      setRadiusMeters(r);
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 8,
+                      border: radiusMeters === r ? "1.5px solid #2563EB" : "1px solid #CBD5E1",
+                      background: radiusMeters === r ? "#EFF6FF" : "#FFFFFF",
+                      color: radiusMeters === r ? "#1D4ED8" : "#334155",
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {r}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSaveGeofenceOnly}
+              disabled={isSavingGeo}
+              style={{
+                marginTop: 16,
+                width: "100%",
+                height: 44,
+                borderRadius: 10,
+                border: "none",
+                background: isSavingGeo ? "#94A3B8" : "#142748",
+                color: "#FFFFFF",
+                fontWeight: 700,
+                fontSize: "0.88rem",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                cursor: isSavingGeo ? "not-allowed" : "pointer",
+              }}
+            >
+              <Save size={16} />
+              <span>{isSavingGeo ? "Saving Geofence..." : "Save Geofence Anchor"}</span>
+            </button>
+          </div>
+
+          <div className={styles.mobileCalibrationCard}>
           <div className={styles.calibCardHeader}>
             <div className={styles.calibIconCircle}>
               <Smartphone size={22} color="#2563EB" />
@@ -387,6 +648,7 @@ export const BeaconSettingsPage: React.FC = () => {
               </div>
             </div>
             <Zap size={18} color="#2563EB" style={{ flexShrink: 0 }} />
+          </div>
           </div>
         </div>
       </div>
